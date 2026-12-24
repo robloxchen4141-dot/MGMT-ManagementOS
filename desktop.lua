@@ -16,14 +16,15 @@ end
 
 local function draw()
   ui.clear()
-  ui.header("MGMT MANAGEMENTOS", "Desktop 0.3-dev")
+  ui.header("MGMT MANAGEMENTOS", "Desktop 0.4-dev")
   ui.text(3, 5, "System", 0x55C8FF)
   ui.text(3, 7, "ManagementOS - Uebersicht")
   ui.text(3, 9, "RAM: " .. tostring(math.floor(computer.totalMemory() / 1024)) .. " KB")
   ui.text(3, 10, "CPU: " .. tostring(computer.getArchitecture and computer.getArchitecture() or "OpenComputers"))
   ui.text(3, 13, "[1] Hardware")
   ui.text(3, 14, "[2] Kompatibilitaet")
-  ui.text(3, 15, "[Q] Beenden")
+  ui.text(3, 15, "[3] ServertineOS - Sicherheitsverwaltung")
+  ui.text(3, 16, "[Q] Beenden")
   ui.footer("Taste waehlen")
 end
 
@@ -38,6 +39,20 @@ local function showHardware()
   end
   ui.footer("Beliebige Taste: Zurueck")
   event.pull("key_down")
+end
+
+local function launchServertine()
+  local app, err = loadfile("/mgmt/servertineos.lua")
+  if not app then
+    ui.message("SER VERTINE OS", "App konnte nicht geladen werden: " .. tostring(err))
+    event.pull("key_down")
+    return
+  end
+  local ok, runError = pcall(app)
+  if not ok then
+    ui.message("SER VERTINE OS - FEHLER", tostring(runError))
+    event.pull("key_down")
+  end
 end
 
 local function showCompatibility()
