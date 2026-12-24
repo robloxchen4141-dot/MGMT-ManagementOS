@@ -7,13 +7,16 @@ if not uiChunk then error(err) end
 local ui = uiChunk()
 ui.init()
 
-local compatChunk, compatErr = loadfile("/mgmt/core/compat.lua")
+local compatChunk = loadfile("/mgmt/core/compat.lua")
 local compat
-if compatChunk then compat = compatChunk() end
+if compatChunk then
+  local ok, value = pcall(compatChunk)
+  if ok then compat = value end
+end
 
 local function draw()
   ui.clear()
-  ui.header("MGMT MANAGEMENTOS", "Desktop 0.2-dev")
+  ui.header("MGMT MANAGEMENTOS", "Desktop 0.3-dev")
   ui.text(3, 5, "System", 0x55C8FF)
   ui.text(3, 7, "ManagementOS - Uebersicht")
   ui.text(3, 9, "RAM: " .. tostring(math.floor(computer.totalMemory() / 1024)) .. " KB")
@@ -41,10 +44,18 @@ local function showCompatibility()
   local data = compat and compat.scan(component) or {integrations = {}}
   ui.clear()
   ui.header("MGMT", "Mod-Kompatibilitaet")
-  ui.text(3, 5, "Status der geplanten Adapter:")
   for i = 1, #data.integrations do
     local item = data.integrations[i]
-    ui.text(3, 6 + i, item.name .. ": " .. item.status)
+    ui.text(3, 5 + i, item.name .. ": " .. item.status)
+  end
+
+  local os = data.openSecurity
+  if os and os.detected > 0 then
+    ui.text(3, 13, "OpenSecurity-Geraete:")
+    for i = 1, math.min(os.detected, 3) do
+      local device = os.devices[i]
+      ui.text(3, 14 + i, device.label .. " [" .. device.componentType .. "]")
+    end
   end
   ui.footer("Beliebige Taste: Zurueck")
   event.pull("key_down")
