@@ -1,134 +1,139 @@
--- MGMT Installer 1.0 - safe copy to a separate filesystem.
--- Does not format, partition, or erase disks. Existing /mgmt targets are skipped.
+-- MGMT Clean Installer 2.0
+-- Deletes ONLY the selected disk's /mgmt directory. Other files are preserved.
 local component=require("component")
 local computer=require("computer")
 local event=require("event")
-local filesystem=require("filesystem")
 local internet=require("internet")
-local uiChunk,uiErr=loadfile("/mgmt/core/ui.lua")
-if not uiChunk then error("MGMT UI fehlt: "..tostring(uiErr)) end
-local ui=uiChunk()
-ui.init()
-local W,H=ui.size()
+local filesystem=require("filesystem")
 local BASE="https://raw.githubusercontent.com/robloxchen4141-dot/MGMT-ManagementOS/main/"
-local TEMP="/tmp/mgmt-setup"
+local TEMP="/tmp/mgmt-clean-install"
 local FILES={"mgmt.lua","boot.lua","desktop.lua","servertineos.lua","core/ui.lua","core/hardware.lua","core/compat.lua","core/adapters/opensecurity.lua"}
-local function key()
-  local _,_,char,code=event.pull("key_down")
-  return char,code
-end
-local function page(title,lines,footer)
-  ui.clear(); ui.header("MGMT SETUP",title)
-  for i,line in ipairs(lines) do ui.text(3,4+i,tostring(line)) end
-  ui.footer(footer or "ENTER: Weiter")
-end
-local function scan()
-  local list={}
-  local boot
-  pcall(function() boot=computer.getBootAddress() end)
-  for address in component.list("filesystem") do
-    local ok,proxy=pcall(component.proxy,address)
-    if ok and proxy then
-      local d={address=address,proxy=proxy,label="Unbenannt",boot=(address==boot)}
-      pcall(function() d.label=proxy.getLabel() or d.label end)
-      pcall(function() d.total=proxy.spaceTotal() end)
-      pcall(function() d.used=proxy.spaceUsed() end)
-      pcall(function() d.readOnly=proxy.isReadOnly() end)
-      local existsOk,exists=pcall(proxy.exists,"mgmt")
-      d.hasMgmt=existsOk and exists or false
-      if not d.boot and not d.readOnly and not d.hasMgmt then list[#list+1]=d end
-    end
-  end
-  table.sort(list,function(a,b) return tostring(a.label)<tostring(b.label) end)
-  return list
-end
-local function download(relative)
-  local target=TEMP.."/"..relative
-  filesystem.makeDirectory(target:match("^(.*)/[^/]+$"))
-  local ok,response,reason=pcall(internet.request,BASE..relative)
-  if not ok or not response then return false,tostring(reason or response or "HTTP-Fehler") end
-  local file,err=io.open(target,"wb")
-  if not file then return false,tostring(err) end
+local function say(s) print(tostring(s)) end
+local function waitKey() local _,_,ch,code=event.pull("key_down"); return ch,code end
+local function mkdir(path) if not filesystem.exists(path) then local ok,e=filesystem.makeDirectory(path); if not ok then error(e or "mkdir failed: "..path) end end end
+local function download(path)
+  local dest=TEMP.."/"..path
+  local parent=dest:match("^(.*)/[^/]+$")
+  if parent then mkdir(parent) end
+  local response,reason=internet.request(BASE..path)
+  if not response then return false,tostring(reason or "HTTP request failed") end
+  local f,e=io.open(dest,"wb"); if not f then return false,tostring(e) end
   local total=0
-  local readOk,readErr=pcall(function()
-    for chunk in response do if chunk and #chunk>0 then file:write(chunk); total=total+#chunk end end
+  local ok,err=pcall(function()
+    for chunk in response do if chunk and #chunk>0 then f:write(chunk); total=total+#chunk end end
   end)
-  file:close()
-  if not readOk or total<20 then filesystem.remove(target); return false,tostring(readErr or "Download unvollstaendig") end
+  f:close()
+  if not ok or total<30 then filesystem.remove(dest); return false,tostring(err or "download empty/incomplete") end
   return true,total
 end
-local function copyToDisk(disk,relative)
-  local source,err=io.open(TEMP.."/"..relative,"rb")
-  if not source then return false,tostring(err) end
-  local handle,why=disk.proxy.open("mgmt/"..relative,"w")
-  if not handle then source:close(); return false,tostring(why or "Zieldatei nicht oeffnbar") end
-  local ok,problem=pcall(function()
-    while true do
-      local chunk=source:read(4096)
-      if not chunk then break end
-      local wrote,writeErr=disk.proxy.write(handle,chunk)
-      if wrote==false or wrote==nil then error(writeErr or "Schreibfehler") end
+local function removeTree(proxy,path)
+  local isDir=false
+  local ok,value=pcall(proxy.isDirectory,path)
+  if ok then isDir=value end
+  if isDir then
+    local iter,err=proxy.list(path)
+    if not iter then error("Cannot list "..path..": "..tostring(err)) end
+    for name in iter do
+      name=tostring(name):gsub("/$","")
+      if name~="" and name~="." and name~=".." then removeTree(proxy,path.."/"..name) end
     end
-  end)
-  source:close()
-  pcall(disk.proxy.close,handle)
-  if not ok then return false,tostring(problem) end
-  return true
-end
-local function install(disk)
-  filesystem.remove(TEMP)
-  filesystem.makeDirectory(TEMP)
-  for i,relative in ipairs(FILES) do
-    page("Download "..i.."/"..#FILES,{"Lade "..relative,"Ziellaufwerk bleibt bis zum Kopieren unveraendert."},"Bitte warten")
-    local ok,result=download(relative)
-    if not ok then return false,"Download "..relative..": "..tostring(result) end
   end
+  local removed,why=proxy.remove(path)
+  if removed==false or removed==nil then
+    local exists=proxy.exists(path)
+    if exists then error("Cannot delete "..path..": "..tostring(why)) end
+  end
+end
+local function writeFile(proxy,relative)
+  local src,e=io.open(TEMP.."/"..relative,"rb"); if not src then error(e) end
+  local handle,why=proxy.open("mgmt/"..relative,"w")
+  if not handle then src:close(); error(why or "target open failed") end
   local ok,err=pcall(function()
-    local made,why=disk.proxy.makeDirectory("mgmt")
-    if made==false then error(why or "Ordner mgmt konnte nicht erstellt werden") end
-    disk.proxy.makeDirectory("mgmt/core")
-    disk.proxy.makeDirectory("mgmt/core/adapters")
-    for _,relative in ipairs(FILES) do
-      local copied,copyErr=copyToDisk(disk,relative)
-      if not copied then error(relative..": "..tostring(copyErr)) end
+    while true do
+      local chunk=src:read(2048)
+      if not chunk then break end
+      local wrote,werr=proxy.write(handle,chunk)
+      if wrote==false or wrote==nil then error(werr or "write failed") end
     end
   end)
-  filesystem.remove(TEMP)
-  if not ok then return false,tostring(err) end
-  return true
+  src:close(); pcall(proxy.close,handle)
+  if not ok then error(err) end
 end
 local function run()
-  page("Willkommen",{"MGMT ManagementOS Setup","Waehle eine separate Festplatte.","Es wird nichts formatiert oder partitioniert.","Das OpenOS-Startlaufwerk wird ausgeschlossen."})
-  local _,code=key()
-  if code~=28 then return end
-  if not component.isAvailable("internet") then page("Fehler",{"Keine Internetkarte gefunden."}); key(); return end
-  local disks=scan()
-  if #disks==0 then page("Keine Zielfestplatte",{"Kein beschreibbares Zusatzlaufwerk ohne /mgmt gefunden.","Vorhandene Daten wurden nicht veraendert."}); key(); return end
-  local selected=1
-  while true do
-    ui.clear(); ui.header("MGMT SETUP","Ziellaufwerk auswaehlen")
-    for i,d in ipairs(disks) do
-      if i<=H-8 then
-        local mark=i==selected and "> " or "  "
-        ui.text(3,5+i,mark..tostring(d.label).." | "..tostring(math.floor((d.total or 0)/1024)).." KB",i==selected and 0x55C8FF or 0xFFFFFF)
-      end
+  say("================================")
+  say("       MGMT CLEAN INSTALLER")
+  say("================================")
+  say("Nur der Ordner /mgmt auf dem Ziel-Laufwerk wird geloescht.")
+  say("Alle anderen Dateien bleiben erhalten.")
+  say("ENTER = Weiter | ESC = Abbruch")
+  local _,code=waitKey(); if code==1 then return end
+  if not component.isAvailable("internet") then error("Internetkarte nicht gefunden") end
+  local boot=computer.getBootAddress()
+  local disks={}
+  for address in component.list("filesystem") do
+    local p=component.proxy(address)
+    local label="Unbenannt"; pcall(function() label=p.getLabel() or label end)
+    local ro=false; pcall(function() ro=p.isReadOnly() end)
+    if address~=boot and not ro then
+      disks[#disks+1]={address=address,proxy=p,label=label}
     end
-    ui.footer("Pfeile: Auswahl | ENTER: Installieren | ESC: Abbruch")
-    local _,c=key()
-    if c==200 then selected=math.max(1,selected-1)
-    elseif c==208 then selected=math.min(#disks,selected+1)
-    elseif c==1 then return
-    elseif c==28 then break end
   end
-  local d=disks[selected]
-  page("Bestaetigen",{"Laufwerk: "..d.label,"Ziel: /mgmt","Keine Formatierung oder Partitionierung.","ENTER startet die Installation."})
-  local _,c=key()
-  if c~=28 then return end
-  local ok,err=install(d)
-  if ok then page("Fertig",{"MGMT wurde auf "..d.label.." installiert.","Start: lua /mnt/<laufwerk>/mgmt/mgmt.lua","BIOS-Autostart ist noch nicht eingerichtet."})
-  else page("Installation fehlgeschlagen",{tostring(err),"Das Laufwerk wurde nicht formatiert."}) end
-  key()
+  if #disks==0 then error("Keine beschreibbare Zusatzfestplatte gefunden") end
+  say("\nZiel-Laufwerke:")
+  for i,d in ipairs(disks) do say(i..") "..d.label.." ["..d.address:sub(1,8).."]") end
+  say("Nummer eingeben und ENTER druecken:")
+  local choice=""
+  while true do
+    local _,_,ch,code=event.pull("key_down")
+    if code==28 then break
+    elseif code==14 then choice=choice:sub(1,-2)
+    elseif ch and ch>=48 and ch<=57 then choice=choice..string.char(ch) end
+  end
+  local d=disks[tonumber(choice) or 0]
+  if not d then say("Ungueltige Auswahl."); return end
+  say("\nAusgewaehlt: "..d.label)
+  say("ENTER bestaetigt das Loeschen von NUR /mgmt. ESC bricht ab.")
+  local _,confirm=waitKey(); if confirm~=28 then return end
+
+  say("\n[1/4] Lade neue MGMT-Dateien herunter...")
+  filesystem.remove(TEMP); mkdir(TEMP)
+  for i,path in ipairs(FILES) do
+    say("  "..i.."/"..#FILES.." "..path)
+    local ok,result=download(path)
+    if not ok then error("Download "..path.." fehlgeschlagen: "..tostring(result)) end
+  end
+
+  say("\n[2/4] Loesche alte MGMT-Installation...")
+  if d.proxy.exists("mgmt") then removeTree(d.proxy,"mgmt") end
+  say("Loeschen abgeschlossen.")
+
+  say("\n[3/4] Warte 5 Sekunden...")
+  computer.sleep(5)
+
+  say("\n[4/4] Installiere MGMT neu...")
+  local ok,err=pcall(function()
+    local made,why=d.proxy.makeDirectory("mgmt")
+    if made==false then error(why or "mgmt directory could not be created") end
+    for _,path in ipairs({"mgmt/core","mgmt/core/adapters"}) do
+      local result,reason=d.proxy.makeDirectory(path)
+      if result==false then error(reason or "mkdir failed: "..path) end
+    end
+    for _,path in ipairs(FILES) do
+      local parent=path:match("^(.*)/[^/]+$")
+      if parent then
+        local result,reason=d.proxy.makeDirectory("mgmt/"..parent)
+        if result==false then error(reason or "mkdir failed: "..parent) end
+      end
+      writeFile(d.proxy,path)
+      say("  Installiert: "..path)
+    end
+  end)
+  filesystem.remove(TEMP)
+  if not ok then error("Installation unvollstaendig: "..tostring(err)) end
+  say("\nMGMT wurde auf "..d.label.." installiert.")
+  say("Starte mit: lua /mnt/<LAUFWERK>/mgmt/mgmt.lua")
+  say("ENTER beendet den Installer.")
+  waitKey()
 end
 local ok,err=pcall(run)
-if not ok then ui.message("MGMT SETUP FEHLER",tostring(err)); event.pull("key_down") end
-ui.reset()
+if not ok then say("\nINSTALLATIONSFEHLER: "..tostring(err)); say("ENTER beendet den Installer."); waitKey() end
