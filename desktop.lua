@@ -114,6 +114,7 @@ while true do
       showCompatibility()
     end
   elseif name == "key_down" then
-    local char = select(3, event.pull) -- no-op; keyboard shortcuts intentionally minimal
+    local char = x
+    if char == 113 or char == 81 then break end
   end
 end
