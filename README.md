@@ -26,6 +26,13 @@ Place the repository at `/mgmt`, then run:
 lua /mgmt/installer.lua
 ```
 
+The installer currently provides:
+- Welcome screen and hardware check
+- GPU/screen and memory detection
+- Scrollable filesystem list using Up/Down
+- Read-only drive details using Enter
+- Esc to leave the drive list
+
 The system diagnostic screen can be launched with:
 
 ```sh
@@ -33,7 +40,7 @@ lua /mgmt/mgmt.lua
 ```
 
 ## Safety
-This prototype only detects hardware and displays available filesystems. It does **not** partition, format, erase, or copy files to a disk.
+This prototype only detects hardware and displays available filesystems. It does **not** partition, format, erase, mount, or copy files to a disk.
 
 ## Project layout
 - `installer.lua` – graphical installer prototype
