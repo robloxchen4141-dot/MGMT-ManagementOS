@@ -1,13 +1,6 @@
--- MGMT OpenOS chainloader entry.
--- This is NOT an EEPROM BIOS bootloader; run from OpenOS.
-local base = "/mgmt"
-local path = base .. "/desktop.lua"
-local chunk, err = loadfile(path)
-if not chunk then
-  io.stderr:write("MGMT Boot: Desktop nicht gefunden: " .. tostring(err) .. "\n")
-  return
-end
-local ok, runError = pcall(chunk)
-if not ok then
-  io.stderr:write("MGMT Boot: " .. tostring(runError) .. "\n")
-end
+-- MGMT OpenOS launcher. This is not an EEPROM BIOS.
+local source=debug.getinfo(1,"S").source or ""
+local ROOT=(source:sub(1,1)=="@" and source:sub(2):match("^(.*)/[^/]+$")) or "/mgmt"
+local chunk,err=loadfile(ROOT.."/mgmt.lua")
+if not chunk then error("MGMT Startdatei fehlt: "..tostring(err)) end
+return chunk()
