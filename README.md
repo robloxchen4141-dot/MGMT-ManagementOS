@@ -1,55 +1,47 @@
-# MGMT – ManagementOS
+# MGMT — ManagementOS
 
-MGMT is an independent, modular management operating system project for **OpenComputers**.
+MGMT is a standalone, modular management OS project for OpenComputers Rebooted.
 
-> Status: early development (0.1-dev). This is a working scaffold, not yet a complete OS.
+**Development status:** 1.0 rebuild / experimental. This is not yet a standalone EEPROM BIOS and has not been runtime-tested on every OpenComputers Rebooted build.
 
 ## Goals
-- Graphical installer inspired by the MineOS installation flow
-- Hardware discovery for OpenComputers components
-- Modular drivers and compatibility adapters
-- Desktop shell and system management tools
-- Recovery and diagnostics
-- Safe installation: existing disks are never formatted automatically
+- Separate operating system, independent from AETHER OS and LIGHTNING
+- MineOS-inspired graphical desktop and installer
+- OpenComputers hardware inventory
+- Modular compatibility adapters
+- OpenSecurity management application (ServertineOS)
+- Safe installation without formatting or partitioning disks
 
 ## Requirements
-- Minecraft 1.21.1 modpack with OpenComputers Rebooted / compatible OpenComputers API
-- OpenOS environment to launch the current installer prototype
-- GPU and screen recommended; text fallback is included
+- Minecraft 1.21.1 with NeoForge and OpenComputers Rebooted
+- OpenOS for the current bootstrap and installer
+- GPU + screen recommended; keyboard fallback is available
+- Internet Card for downloading/installing
 
-MGMT is independent from AETHER OS and LIGHTNING. It does not promise universal compatibility with every mod: integrations require an exposed component/API or a dedicated bridge.
+## Bootstrap
+Download get-mgmt.lua to OpenOS and run it. It downloads the installer and required modules into /mgmt.
 
-## Current prototype
-Place the repository at `/mgmt`, then run:
+Then run:
+    lua /mgmt/installer.lua
 
-```sh
-lua /mgmt/installer.lua
-```
+Choose a separate writable filesystem. The OpenOS boot filesystem is excluded. Existing mgmt folders are skipped. The installer does not format or partition drives.
 
-The installer currently provides:
-- Welcome screen and hardware check
-- GPU/screen and memory detection
-- Scrollable filesystem list using Up/Down
-- Read-only drive details using Enter
-- Esc to leave the drive list
+## Start MGMT from its installed disk
+Example if the target disk is mounted as /mnt/7c7:
+    lua /mnt/7c7/mgmt/mgmt.lua
 
-The system diagnostic screen can be launched with:
+You can also run boot.lua from the installed folder. This is an OpenOS chainloader, not an EEPROM BIOS.
 
-```sh
-lua /mgmt/mgmt.lua
-```
+## Applications
+- ServertineOS: OpenSecurity card writer and alarm panel. Component methods are checked before use. Alarm activation asks for confirmation.
+- Hardware Monitor: lists detected OpenComputers components.
+- Compatibility Center: shows the current adapter status.
+
+## Compatibility
+OpenComputers components are discovered dynamically. OpenSecurity has a discovery adapter. Other mod integrations (AE2, Mekanism, Create, Draconic Evolution) are planned and depend on APIs exposed by those mods. MGMT does not claim universal mod compatibility.
 
 ## Safety
-This prototype only detects hardware and displays available filesystems. It does **not** partition, format, erase, mount, or copy files to a disk.
-
-## Project layout
-- `installer.lua` – graphical installer prototype
-- `mgmt.lua` – system entry point
-- `core/` – hardware and UI helpers
-- `drivers/` – future device drivers
-- `adapters/` – optional mod integrations
-- `desktop/` – future desktop shell
-- `assets/` – project artwork
+MGMT never formats or partitions a disk. The installer refuses the current OpenOS boot filesystem and does not overwrite a target containing an existing mgmt directory. Back up important files before testing.
 
 ## License
-MIT. See [LICENSE](LICENSE).
+MIT. See LICENSE.
