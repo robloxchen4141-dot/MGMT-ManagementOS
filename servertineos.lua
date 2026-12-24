@@ -33,7 +33,7 @@ local function drawList()
     for i = 1, math.min(data.detected, math.max(1, height - 12)) do
       local d = data.devices[i]
       local y = 8 + (i - 1) * 2
-      ui.text(4, y, "┌──────────────────────────────────────────────┐", 0x35506D)
+      ui.text(4, y, "+----------------------------------------------+", 0x35506D)
       ui.text(4, y + 1, (i == selected and "> " or "  ") .. tostring(d.label) ..
         "  [" .. tostring(d.componentType) .. "]", i == selected and 0x55C8FF or 0xEAF2FF)
     end
