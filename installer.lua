@@ -15,7 +15,10 @@ local FILES = {
   "mgmt.lua",
   "installer.lua",
   "core/ui.lua",
-  "core/hardware.lua"
+  "core/hardware.lua",
+  "core/compat.lua",
+  "desktop.lua",
+  "boot.lua"
 }
 
 local function loadUI()
@@ -161,6 +164,8 @@ local function installToDisk(disk)
   local ok, err = pcall(function()
     local made, why = disk.proxy.makeDirectory("mgmt")
     if made == false then error(why or "Ordner mgmt konnte nicht erstellt werden") end
+    local coreMade, coreWhy = disk.proxy.makeDirectory("mgmt/core")
+    if coreMade == false then error(coreWhy or "Ordner mgmt/core konnte nicht erstellt werden") end
     for i = 1, #FILES do
       local copied, copyError = writeToDisk(disk.proxy, FILES[i])
       if not copied then error(FILES[i] .. ": " .. tostring(copyError)) end
