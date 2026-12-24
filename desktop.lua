@@ -37,12 +37,9 @@ end
 
 local function waitBack()
   while true do
-    local name, _, _, y = event.pull()
-    if name == "touch" and y >= height - 3 then return end
-    if name == "key_down" then
-      local _, _, char = event.pull(0)
-      if char == 113 or char == 81 then return end
-    end
+    local name, _, a, b = event.pull()
+    if name == "touch" and b >= height - 3 then return end
+    if name == "key_down" and (a == 113 or a == 81) then return end
   end
 end
 
@@ -58,12 +55,9 @@ local function showList(title, subtitle, lines)
     ui.clear(); ui.header(title, subtitle)
     for i = 1, math.min(#lines, height - 8) do ui.text(3, 4 + i, lines[i]) end
     ui.text(3, height - 2, "[ Zurueck ] - antippen", 0x55C8FF)
-    local name, _, _, y = event.pull()
-    if name == "touch" and y >= height - 3 then return end
-    if name == "key_down" then
-      local _, _, char = event.pull(0)
-      if char == 113 or char == 81 then return end
-    end
+    local name, _, a, b = event.pull()
+    if name == "touch" and b >= height - 3 then return end
+    if name == "key_down" and (a == 113 or a == 81) then return end
   end
 end
 
@@ -105,7 +99,6 @@ while true do
       end
     end
   elseif name == "key_down" then
-    local _, _, char = event.pull(0)
-    if char == 113 or char == 81 then break end
+    if x == 113 or x == 81 then break end
   end
 end
