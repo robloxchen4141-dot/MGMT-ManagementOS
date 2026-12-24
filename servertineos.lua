@@ -155,7 +155,7 @@ while true do
    elseif y>=12 and y<=14 then
     if confirmAlarm then activateAlarm(); confirmAlarm=false
     else confirmAlarm=true; message="Zur Bestaetigung erneut antippen." end
-   elseif y>=14 and y<=16 then stopAlarm(); confirmAlarm=false
+   elseif y>=15 and y<=16 then stopAlarm(); confirmAlarm=false
    elseif y>=h-4 then page="home"; confirmAlarm=false end
   end
  elseif name=="key_down" then
