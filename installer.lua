@@ -96,7 +96,7 @@ local function run()
   local _,confirm=waitKey(); if confirm~=28 then return end
 
   say("\n[1/4] Lade neue MGMT-Dateien herunter...")
-  filesystem.remove(TEMP); mkdir(TEMP)
+  mkdir(TEMP)
   for i,path in ipairs(FILES) do
     say("  "..i.."/"..#FILES.." "..path)
     local ok,result=download(path)
@@ -128,7 +128,6 @@ local function run()
       say("  Installiert: "..path)
     end
   end)
-  filesystem.remove(TEMP)
   if not ok then error("Installation unvollstaendig: "..tostring(err)) end
   say("\nMGMT wurde auf "..d.label.." installiert.")
   say("Starte mit: lua /mnt/<LAUFWERK>/mgmt/mgmt.lua")
