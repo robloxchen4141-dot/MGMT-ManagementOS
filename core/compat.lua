@@ -1,33 +1,22 @@
--- MGMT compatibility manager 1.0
+-- MGMT 2.0 compatibility overview. Adapters are reported only when present.
 local M={}
 function M.scan(component)
-  local result={total=0,counts={},integrations={}}
-  for _,kind in component.list() do
-    result.total=result.total+1
-    result.counts[kind]=(result.counts[kind] or 0)+1
-  end
-  local folder=(debug.getinfo(1,"S").source or ""):sub(2):match("^(.*)/[^/]+$") or "/mgmt/core"
-  local adapterPath=folder.."/adapters/opensecurity.lua"
-  local adapterChunk=loadfile(adapterPath)
-  local osResult
-  if adapterChunk then
-    local ok,adapter=pcall(adapterChunk)
-    if ok and type(adapter)=="table" and type(adapter.scan)=="function" then
-      local scanOk,data=pcall(adapter.scan,component)
-      if scanOk then osResult=data end
-    end
-  end
-  local osStatus="Adapter nicht geladen"
-  if osResult then osStatus=tostring(osResult.detected).." Geraet(e) erkannt" end
-  result.openSecurity=osResult
-  result.integrations={
-    {name="OpenComputers",status="Basis-Komponenten erkannt"},
-    {name="OpenSecurity",status=osStatus},
-    {name="Applied Energistics 2",status="Adapter geplant"},
-    {name="Mekanism",status="Adapter geplant"},
-    {name="Create",status="Adapter geplant"},
-    {name="Draconic Evolution",status="Adapter geplant"}
+  local devices={}
+  for address,kind in component.list() do devices[#devices+1]={address=address,type=tostring(kind)} end
+  local integrations={
+    {name="OpenComputers",status="Verfuegbar"},
+    {name="OpenSecurity",status="Geraete werden gesucht"},
+    {name="Applied Energistics 2",status="Adapter noch nicht implementiert"},
+    {name="Mekanism",status="Adapter noch nicht implementiert"},
+    {name="Create",status="Adapter noch nicht implementiert"},
+    {name="Draconic Evolution",status="Adapter noch nicht implementiert"}
   }
-  return result
+  local count=0
+  for _,d in ipairs(devices) do
+    local t=d.type:lower()
+    if t:find("os_",1,true) or t:find("security",1,true) or t:find("cardwriter",1,true) or t:find("alarm",1,true) then count=count+1 end
+  end
+  integrations[2].status=count>0 and (count.." OpenSecurity-Komponenten erkannt") or "Keine Komponenten erkannt"
+  return {total=#devices,integrations=integrations,devices=devices}
 end
 return M
