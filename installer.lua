@@ -1,11 +1,22 @@
 -- MGMT graphical installer
--- Development build: hardware and disk inspection only.
--- It does NOT format, partition, mount, or write to any drive.
+-- 0.2-dev: downloads MGMT from GitHub and copies it to a selected filesystem.
+-- It does NOT format or partition disks and never overwrites an existing /mgmt folder.
 -- Run from OpenOS: lua /mgmt/installer.lua
 
 local component = require("component")
 local computer = require("computer")
 local event = require("event")
+local filesystem = require("filesystem")
+local internet = require("internet")
+
+local BASE = "https://raw.githubusercontent.com/robloxchen4141-dot/MGMT-ManagementOS/main/"
+local TEMP = "/tmp/mgmt-install-download"
+local FILES = {
+  "mgmt.lua",
+  "installer.lua",
+  "core/ui.lua",
+  "core/hardware.lua"
+}
 
 local function loadUI()
   local chunk, err = loadfile("/mgmt/core/ui.lua")
@@ -14,7 +25,7 @@ local function loadUI()
 end
 
 local ui = loadUI()
-local ok, initError = ui.init()
+local _, initError = ui.init()
 local _, screenHeight = ui.size()
 
 local function key()
@@ -26,145 +37,220 @@ local function waitForKey()
   key()
 end
 
-local function drawFrame(title, subtitle)
+local function frame(title, subtitle)
   ui.clear()
   ui.header(title, subtitle)
 end
 
-local function scanHardware()
-  local report = {count = 0, gpu = false, screen = false, filesystem = 0, other = {}}
-  for _, kind in component.list() do
-    report.count = report.count + 1
-    if kind == "gpu" then report.gpu = true end
-    if kind == "screen" then report.screen = true end
-    if kind == "filesystem" then report.filesystem = report.filesystem + 1 end
-  end
-  report.totalMemory = computer.totalMemory()
-  report.freeMemory = computer.freeMemory()
-  return report
-end
-
 local function scanDisks()
   local disks = {}
+  local bootAddress
+  pcall(function() bootAddress = computer.getBootAddress() end)
+
   for address in component.list("filesystem") do
     local proxy = component.proxy(address)
-    local item = {
-      address = address,
-      label = "Unbenannt",
-      total = nil,
-      used = nil,
-      readOnly = nil
-    }
-    pcall(function() item.label = proxy.getLabel() or item.label end)
-    pcall(function() item.total = proxy.spaceTotal() end)
-    pcall(function() item.used = proxy.spaceUsed() end)
-    pcall(function() item.readOnly = proxy.isReadOnly() end)
-    disks[#disks + 1] = item
+    local d = { address = address, proxy = proxy, label = "Unbenannt" }
+    pcall(function() d.label = proxy.getLabel() or d.label end)
+    pcall(function() d.total = proxy.spaceTotal() end)
+    pcall(function() d.used = proxy.spaceUsed() end)
+    pcall(function() d.readOnly = proxy.isReadOnly() end)
+    pcall(function() d.hasMgmt = proxy.exists("mgmt") end)
+    d.isBoot = (bootAddress ~= nil and address == bootAddress)
+    disks[#disks + 1] = d
   end
-  table.sort(disks, function(a, b)
-    return tostring(a.label) < tostring(b.label)
-  end)
+  table.sort(disks, function(a, b) return tostring(a.label) < tostring(b.label) end)
   return disks
 end
 
-local function formatKB(value)
+local function kb(value)
   if not value then return "unbekannt" end
   return tostring(math.floor(value / 1024)) .. " KB"
 end
 
-local function showWelcome()
-  drawFrame("MGMT INSTALLER", "Willkommen")
-  ui.text(3, 6, "Willkommen beim MGMT ManagementOS Setup.", 0xFFFFFF)
-  ui.text(3, 8, "Dieser Assistent fuehrt dich durch die Vorbereitung.")
-  ui.text(3, 10, "In dieser Version sind Hardware- und Laufwerkstests aktiv.")
-  ui.text(3, 12, "Es werden KEINE Daten auf Laufwerken veraendert.", 0x55E6A5)
-  ui.text(3, 15, "Druecke ENTER, um zu beginnen.")
-  ui.footer("MGMT 0.1-dev | OpenComputers")
+local function showMessage(title, lines, footer)
+  frame("MGMT INSTALLER", title)
+  for i = 1, #lines do ui.text(3, 5 + i * 2, lines[i]) end
+  ui.footer(footer or "Beliebige Taste: Weiter")
   waitForKey()
 end
 
-local function showHardware()
-  local report = scanHardware()
-  drawFrame("MGMT INSTALLER", "1 / 3 - Hardware-Pruefung")
-  ui.text(3, 6, "Erkannte Komponenten: " .. tostring(report.count))
-  ui.text(3, 8, "Grafikkarte: " .. (report.gpu and "OK" or "NICHT GEFUNDEN"))
-  ui.text(3, 9, "Bildschirm: " .. (report.screen and "OK" or "NICHT GEFUNDEN"))
-  ui.text(3, 10, "Dateisysteme: " .. tostring(report.filesystem))
-  ui.text(3, 12, "RAM gesamt: " .. formatKB(report.totalMemory))
-  ui.text(3, 13, "RAM frei: " .. formatKB(report.freeMemory))
-  if not initError then
-    ui.text(3, 16, "Grafische Oberflaeche initialisiert.", 0x55E6A5)
-  else
-    ui.text(3, 16, "UI-Hinweis: " .. tostring(initError), 0xFFCC66)
+local function downloadFile(relative)
+  local url = BASE .. relative
+  local requestOk, response, reason = pcall(internet.request, url)
+  if not requestOk then return false, tostring(response) end
+  if not response then return false, tostring(reason or "Keine HTTP-Antwort") end
+
+  local path = TEMP .. "/" .. relative
+  local parent = path:match("^(.*)/[^/]+$")
+  if parent then filesystem.makeDirectory(parent) end
+
+  local file, fileError = io.open(path, "wb")
+  if not file then return false, tostring(fileError) end
+  local total = 0
+  local readOk, readError = pcall(function()
+    for chunk in response do
+      if chunk and #chunk > 0 then
+        file:write(chunk)
+        total = total + #chunk
+      end
+    end
+  end)
+  file:close()
+
+  if not readOk then
+    filesystem.remove(path)
+    return false, tostring(readError)
   end
+  if total < 20 then
+    filesystem.remove(path)
+    return false, "Download leer oder unvollstaendig: " .. relative
+  end
+  return true, total
+end
+
+local function writeToDisk(proxy, relative)
+  local sourcePath = TEMP .. "/" .. relative
+  local source, readError = io.open(sourcePath, "rb")
+  if not source then return false, tostring(readError) end
+
+  local targetPath = "mgmt/" .. relative
+  local handle, writeError = proxy.open(targetPath, "w")
+  if not handle then source:close(); return false, tostring(writeError or "Zieldatei konnte nicht geoeffnet werden") end
+
+  local ok, err = pcall(function()
+    while true do
+      local chunk = source:read(4096)
+      if not chunk then break end
+      local wrote, why = proxy.write(handle, chunk)
+      if wrote == false or wrote == nil then error(why or "Schreibfehler") end
+    end
+  end)
+  source:close()
+  pcall(proxy.close, handle)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+local function installToDisk(disk)
+  if disk.isBoot then return false, "Das aktuell verwendete OpenOS-Startlaufwerk ist geschuetzt." end
+  if disk.readOnly then return false, "Das ausgewaehlte Laufwerk ist schreibgeschuetzt." end
+  if disk.hasMgmt then return false, "Auf diesem Laufwerk existiert bereits /mgmt. Es wird nichts ueberschrieben." end
+  if not component.isAvailable("internet") then return false, "Keine Internetkarte gefunden." end
+
+  filesystem.remove(TEMP)
+  filesystem.makeDirectory(TEMP)
+
+  frame("MGMT INSTALLER", "1 / 2 - Systemdateien herunterladen")
+  ui.text(3, 6, "Quelle: GitHub / MGMT-ManagementOS")
+  ui.text(3, 8, "Dateien werden zuerst temporaer geladen.")
+  ui.text(3, 10, "Die Zielfestplatte bleibt bis dahin unveraendert.")
+  ui.refresh()
+
+  for i = 1, #FILES do
+    local ok, result = downloadFile(FILES[i])
+    if not ok then return false, "Download fehlgeschlagen (" .. FILES[i] .. "): " .. tostring(result) end
+    ui.text(3, 13 + i, "OK: " .. FILES[i] .. " (" .. tostring(result) .. " Bytes)")
+  end
+
+  frame("MGMT INSTALLER", "2 / 2 - Auf Ziellaufwerk schreiben")
+  ui.text(3, 6, "Ziellaufwerk: " .. tostring(disk.label))
+  ui.text(3, 8, "Zielordner: /mgmt")
+  ui.text(3, 10, "Es wird nichts formatiert oder partitioniert.")
+  ui.refresh()
+
+  local ok, err = pcall(function()
+    local made, why = disk.proxy.makeDirectory("mgmt")
+    if made == false then error(why or "Ordner mgmt konnte nicht erstellt werden") end
+    for i = 1, #FILES do
+      local copied, copyError = writeToDisk(disk.proxy, FILES[i])
+      if not copied then error(FILES[i] .. ": " .. tostring(copyError)) end
+      ui.text(3, 13 + i, "Installiert: " .. FILES[i])
+    end
+  end)
+
+  filesystem.remove(TEMP)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+local function run()
+  frame("MGMT INSTALLER", "Willkommen")
+  ui.text(3, 6, "MGMT ManagementOS Setup")
+  ui.text(3, 8, "Dieser Installer laedt MGMT von GitHub herunter")
+  ui.text(3, 9, "und kopiert die Dateien auf eine ausgewaehlte Festplatte.")
+  ui.text(3, 11, "Es wird NICHTS formatiert oder partitioniert.")
+  ui.text(3, 13, "Das OpenOS-Startlaufwerk wird nicht angeboten.")
   ui.footer("ENTER: Weiter")
   waitForKey()
-end
 
-local function showDisks()
+  frame("MGMT INSTALLER", "Hardware-Pruefung")
+  ui.text(3, 6, "Internetkarte: " .. (component.isAvailable("internet") and "gefunden" or "FEHLT"))
+  ui.text(3, 8, "Grafische Oberflaeche: " .. (initError and tostring(initError) or "bereit"))
+  ui.text(3, 10, "Arbeitsspeicher: " .. kb(computer.totalMemory()))
+  ui.footer("ENTER: Laufwerke suchen")
+  waitForKey()
+
   local disks = scanDisks()
-  local selected = 1
-  while true do
-    drawFrame("MGMT INSTALLER", "2 / 3 - Installationslaufwerk ansehen")
-    ui.text(3, 5, "Pfeiltasten hoch/runter: Laufwerk markieren")
-    ui.text(3, 6, "ENTER: Details anzeigen | ESC: Weiter")
-    if #disks == 0 then
-      ui.text(3, 9, "Keine Dateisystem-Laufwerke erkannt.", 0xFFCC66)
-    else
-      local visible = math.min(#disks, math.max(1, screenHeight - 12))
-      local first = math.max(1, math.min(selected - visible + 1, #disks - visible + 1))
-      for i = first, first + visible - 1 do
-        local d = disks[i]
-        local marker = (i == selected) and "> " or "  "
-        local label = tostring(d.label)
-        ui.text(3, 8 + (i - first), marker .. label .. " | " .. formatKB(d.total),
-          i == selected and 0x55C8FF or 0xEAF2FF)
-      end
-      ui.text(3, screenHeight - 4, "Auswahl: " .. tostring(selected) .. " / " .. tostring(#disks))
-    end
-    ui.text(3, screenHeight - 2, "Nur Anzeige - keine Schreibvorgaenge.", 0x55E6A5)
-    ui.footer("UP/DOWN: Auswahl | ENTER: Details | ESC: Zurueck")
-    local _, code = key()
-    if code == 200 and #disks > 0 then
-      selected = math.max(1, selected - 1)
-    elseif code == 208 and #disks > 0 then
-      selected = math.min(#disks, selected + 1)
-    elseif code == 28 and #disks > 0 then
-      local d = disks[selected]
-      drawFrame("MGMT INSTALLER", "Laufwerksdetails")
-      ui.text(3, 6, "Name: " .. tostring(d.label))
-      ui.text(3, 8, "Adresse: " .. tostring(d.address))
-      ui.text(3, 10, "Kapazitaet: " .. formatKB(d.total))
-      ui.text(3, 11, "Belegt: " .. formatKB(d.used))
-      ui.text(3, 12, "Schreibschutz: " .. (d.readOnly == nil and "unbekannt" or (d.readOnly and "Ja" or "Nein")))
-      ui.text(3, 16, "Es wurden keine Daten veraendert.", 0x55E6A5)
-      ui.footer("Beliebige Taste: Zurueck")
-      waitForKey()
-    elseif code == 1 then
-      return
+  local choices = {}
+  for i = 1, #disks do
+    local d = disks[i]
+    if not d.isBoot and not d.readOnly and not d.hasMgmt then
+      choices[#choices + 1] = d
     end
   end
+
+  if #choices == 0 then
+    showMessage("Keine geeignete Zielfestplatte", {
+      "Es wurde kein beschreibbares Zusatzlaufwerk gefunden.",
+      "Leere Festplatte anschliessen und erneut starten.",
+      "Vorhandene Daten wurden nicht veraendert."
+    })
+    return
+  end
+
+  local selected = 1
+  while true do
+    frame("MGMT INSTALLER", "Zielfestplatte auswaehlen")
+    ui.text(3, 5, "Pfeiltasten: Auswahl | ENTER: Installieren")
+    for i = 1, math.min(#choices, math.max(1, screenHeight - 10)) do
+      local d = choices[i]
+      local marker = i == selected and "> " or "  "
+      ui.text(3, 8 + i, marker .. tostring(d.label) .. " | " .. kb(d.total),
+        i == selected and 0x55C8FF or 0xEAF2FF)
+    end
+    ui.footer("ESC: Abbrechen | ENTER: Weiter")
+    local _, code = key()
+    if code == 200 then selected = math.max(1, selected - 1)
+    elseif code == 208 then selected = math.min(#choices, selected + 1)
+    elseif code == 1 then return
+    elseif code == 28 then break end
+  end
+
+  local disk = choices[selected]
+  frame("MGMT INSTALLER", "Installation bestaetigen")
+  ui.text(3, 6, "Ausgewaehlt: " .. tostring(disk.label))
+  ui.text(3, 8, "Adresse: " .. tostring(disk.address))
+  ui.text(3, 10, "MGMT wird nach /mgmt geschrieben.")
+  ui.text(3, 12, "Es werden keine vorhandenen /mgmt-Ordner ueberschrieben.")
+  ui.text(3, 15, "ENTER = Installation starten | ESC = Abbrechen", 0x55C8FF)
+  local _, code = key()
+  if code ~= 28 then return end
+
+  local ok, err = installToDisk(disk)
+  if not ok then
+    showMessage("Installation fehlgeschlagen", {tostring(err), "Das Laufwerk wurde nicht formatiert."})
+    return
+  end
+
+  showMessage("Installation abgeschlossen", {
+    "MGMT-Dateien wurden nach /mgmt kopiert.",
+    "Start unter OpenOS: lua /mgmt/mgmt.lua",
+    "Ein eigenstaendiger BIOS-Boot ist noch nicht enthalten."
+  }, "Beliebige Taste: Beenden")
 end
 
-local function showFinish()
-  drawFrame("MGMT INSTALLER", "3 / 3 - Pruefung abgeschlossen")
-  ui.text(3, 7, "Die Systempruefung wurde abgeschlossen.")
-  ui.text(3, 9, "Hardware und Laufwerke wurden nur gelesen.")
-  ui.text(3, 11, "Es wurde nichts formatiert oder installiert.", 0x55E6A5)
-  ui.text(3, 14, "Der naechste Entwicklungsschritt ist die")
-  ui.text(3, 15, "sichere Auswahl und Vorbereitung eines Ziel-Laufwerks.")
-  ui.footer("Beliebige Taste: Installer beenden")
-  waitForKey()
-end
-
-local success, err = pcall(function()
-  showWelcome()
-  showHardware()
-  showDisks()
-  showFinish()
-end)
-
-if not success then
+local ok, err = pcall(run)
+if not ok then
   ui.message("MGMT INSTALLER - FEHLER", tostring(err))
   event.pull("key_down")
 end
