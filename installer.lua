@@ -19,6 +19,7 @@ local FILES = {
   "core/compat.lua",
   "core/adapters/opensecurity.lua",
   "desktop.lua",
+  "servertineos.lua",
   "boot.lua"
 }
 
