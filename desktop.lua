@@ -1,98 +1,81 @@
--- MGMT ManagementOS desktop - touch/mouse event launcher
+-- MGMT Desktop 1.0 - stable touch and keyboard launcher
 local component=require("component")
 local computer=require("computer")
 local event=require("event")
-local source=debug.getinfo(1,"S").source
-local here=source:sub(1,1)=="@" and source:sub(2):match("^(.*)/[^/]+$") or "/mgmt"
-here=here or "/mgmt"
-local function path(p) return here.."/"..p end
-local chunk,err=loadfile(path("core/ui.lua"))
-if not chunk then error("MGMT UI fehlt: "..tostring(err)) end
-local ui=chunk()
-local ok,why=ui.init()
-local w,h=ui.size()
-local apps={
- {id="security",name="ServertineOS",short="SECURITY",glyph="S",color=0x087E8B},
- {id="hardware",name="Hardware",short="MONITOR",glyph="H",color=0x3157A4},
- {id="compat",name="Compatibility",short="CENTER",glyph="C",color=0x7046A8}
-}
-local function drawIcon(x,y,a)
- ui.text(x,y,"+--------------+",0x35506D)
- ui.appIcon(x+4,y+1,a.glyph)
- ui.text(x+1,y+5,a.name,0xFFFFFF)
- ui.text(x+1,y+6,a.short,0x9DB4D0)
- ui.text(x,y+7,"+--------------+",0x35506D)
-end
-local function draw()
- ui.clear()
- ui.header("MGMT MANAGEMENTOS","Desktop | App Launcher")
- ui.text(3,5,"Willkommen bei MGMT",0x55C8FF)
- ui.text(3,6,"App-Symbol antippen zum Oeffnen",0x9DB4D0)
- local start=math.max(2,math.floor((w-52)/2)+1)
- for i,a in ipairs(apps) do drawIcon(start+(i-1)*18,8,a) end
- ui.text(3,h-3,"RAM: "..math.floor(computer.totalMemory()/1024).." KB",0x9DB4D0)
- ui.text(3,h-2,"Touchscreen: antippen | Q: Beenden",0x9DB4D0)
- if not ok then ui.text(3,h-4,"Grafik: "..tostring(why),0xFFAA55) end
-end
-local function waitBack()
- while true do
-  local name,addr,a,b=event.pull()
-  if name=="touch" and b>=h-3 then return end
-  if name=="key_down" and (a==113 or a==81 or b==16) then return end
- end
-end
-local function run(pathname,title)
- local f,e=loadfile(path(pathname))
- if not f then ui.message(title,"Datei fehlt: "..tostring(e)); waitBack(); return end
- local success,problem=pcall(f)
- if not success then ui.message(title,"Fehler: "..tostring(problem)); waitBack() end
-end
-local function listPage(title,subtitle,lines)
- while true do
-  ui.clear(); ui.header(title,subtitle)
-  if #lines==0 then ui.text(3,6,"Keine Daten verfuegbar.") end
-  for i=1,math.min(#lines,h-8) do ui.text(3,4+i,lines[i]) end
-  ui.text(3,h-2,"[ ZURUECK ] - antippen",0x55C8FF)
-  local name,addr,a,b=event.pull()
-  if name=="touch" and b>=h-3 then return end
-  if name=="key_down" and (a==113 or a==81 or b==16) then return end
- end
-end
-local function hardware()
- local lines={}
- for address,kind in component.list() do lines[#lines+1]=tostring(kind).."  "..tostring(address):sub(1,8) end
- table.sort(lines)
- listPage("MGMT","Hardware Monitor",lines)
-end
-local function compatibility()
- local lines={}
- local f=loadfile(path("core/compat.lua"))
- if f then
-  local good,mod=pcall(f)
-  if good and mod and mod.scan then
-   local scanned,data=pcall(mod.scan,component)
-   if scanned and data and data.integrations then
-    for _,v in ipairs(data.integrations) do lines[#lines+1]=tostring(v.name)..": "..tostring(v.status) end
-   else lines[1]="Scanfehler: "..tostring(data) end
-  else lines[1]="Kompatibilitaetsmodul konnte nicht geladen werden." end
- else lines[1]="Datei fehlt: core/compat.lua" end
- listPage("MGMT","Compatibility Center",lines)
-end
-while true do
- draw()
- local name,addr,x,y,button=event.pull()
- if name=="touch" or name=="drop" then
-  local start=math.max(2,math.floor((w-52)/2)+1)
-  for i,a in ipairs(apps) do
-   local left=start+(i-1)*18
-   if x>=left and x<=left+15 and y>=8 and y<=15 then
-    if a.id=="security" then run("servertineos.lua","ServertineOS")
-    elseif a.id=="hardware" then hardware()
-    elseif a.id=="compat" then compatibility() end
-   end
+local source=debug.getinfo(1,"S").source or ""
+local ROOT=(source:sub(1,1)=="@" and source:sub(2):match("^(.*)/[^/]+$")) or "/mgmt"
+local uiChunk,uiErr=loadfile(ROOT.."/core/ui.lua")
+if not uiChunk then error("UI-Modul fehlt: "..tostring(uiErr)) end
+local ui=uiChunk()
+local displayOk,displayError=ui.init()
+local W,H=ui.size()
+local apps={{name="ServertineOS",file="servertineos.lua",key=1,desc="OpenSecurity"},{name="Hardware",key=2,desc="Komponenten"},{name="Kompatibilitaet",key=3,desc="Mod-Adapter"}}
+local function waitReturn()
+  while true do
+    local n,addr,a,b=event.pull()
+    if n=="key_down" and (a==113 or a==81 or b==1) then return end
+    if n=="touch" and b>=H-3 then return end
   end
- elseif name=="key_down" then
-  if x==113 or x==81 then break end
- end
 end
-ui.clear()
+local function show(title,lines)
+  ui.clear(); ui.header("MGMT MANAGEMENTOS",title)
+  for i=1,#lines do ui.text(3,5+i,lines[i]) end
+  ui.footer("Q/ESC oder Zurueck antippen")
+  waitReturn()
+end
+local function hardwarePage()
+  local lines={}
+  for address,kind in component.list() do lines[#lines+1]=tostring(kind).."  "..tostring(address):sub(1,8) end
+  table.sort(lines)
+  show("Hardware Monitor",lines)
+end
+local function compatPage()
+  local lines={}
+  local f,e=loadfile(ROOT.."/core/compat.lua")
+  if not f then lines[1]="Kompatibilitaetsmodul fehlt: "..tostring(e)
+  else
+    local ok,mod=pcall(f)
+    if ok and mod and mod.scan then
+      local good,data=pcall(mod.scan,component)
+      if good then
+        for _,v in ipairs(data.integrations or {}) do lines[#lines+1]=v.name..": "..v.status end
+        lines[#lines+1]=""
+        lines[#lines+1]="Erkannte Komponenten: "..tostring(data.total)
+      else lines[1]="Scanfehler: "..tostring(data) end
+    else lines[1]="Modulfehler: "..tostring(mod) end
+  end
+  show("Compatibility Center",lines)
+end
+local function launch(path)
+  local f,e=loadfile(ROOT.."/"..path)
+  if not f then show("Startfehler",{"Datei nicht gefunden:",tostring(e)}); return end
+  local ok,err=pcall(f)
+  if not ok then show("App abgestuerzt",{tostring(err)}) end
+end
+local running=true
+while running do
+  ui.clear(); ui.header("MGMT MANAGEMENTOS","Desktop 1.0")
+  ui.text(3,5,"ManagementOS",0x55C8FF)
+  ui.text(3,7,"Waehle eine Anwendung:",0x9DB4D0)
+  ui.text(4,10,"[1] SER VERTINE OS",0x55C8FF)
+  ui.text(4,12,"[2] Hardware Monitor",0x55C8FF)
+  ui.text(4,14,"[3] Compatibility Center",0x55C8FF)
+  ui.text(4,17,"[Q] Ausschalten / zurueck zu OpenOS",0xFFFFFF)
+  ui.text(3,H-3,"RAM frei: "..math.floor(computer.freeMemory()/1024).." KB",0x9DB4D0)
+  if not displayOk then ui.text(3,H-5,"Grafik nicht verfuegbar: "..tostring(displayError),0xFFB454) end
+  ui.footer("Tastatur 1-3 oder Touchscreen verwenden")
+  local name,address,a,b=event.pull()
+  if name=="key_down" then
+    if a==113 or a==81 or b==1 then running=false
+    elseif a==49 then launch("servertineos.lua")
+    elseif a==50 then hardwarePage()
+    elseif a==51 then compatPage() end
+  elseif name=="touch" then
+    local x,y=a,b
+    if y>=9 and y<=11 then launch("servertineos.lua")
+    elseif y>=11 and y<=13 then hardwarePage()
+    elseif y>=13 and y<=15 then compatPage()
+    elseif y>=16 and y<=19 then running=false end
+  end
+end
+ui.clear(); ui.reset()
