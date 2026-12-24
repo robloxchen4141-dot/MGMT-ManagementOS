@@ -17,6 +17,7 @@ local FILES = {
   "core/ui.lua",
   "core/hardware.lua",
   "core/compat.lua",
+  "core/adapters/opensecurity.lua",
   "desktop.lua",
   "boot.lua"
 }
