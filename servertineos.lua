@@ -1,75 +1,94 @@
--- ServertineOS - MGMT security management app
--- Initial release: safe device discovery and API inspection.
--- Device-control commands will be enabled per verified OpenSecurity component API.
+-- ServertineOS - mouse/touch-driven OpenSecurity dashboard
+-- This version inspects devices and methods only; it does not issue unverified control calls.
 local component = require("component")
 local event = require("event")
 local uiChunk, uiError = loadfile("/mgmt/core/ui.lua")
 if not uiChunk then error(uiError) end
 local ui = uiChunk()
 ui.init()
-
-local adapterChunk, adapterError = loadfile("/mgmt/core/adapters/opensecurity.lua")
-if not adapterChunk then error(adapterError) end
-local adapter = adapterChunk()
-
+local width, height = ui.size()
 local selected = 1
+local page = "list"
+local current = nil
+local data = {detected = 0, devices = {}, errors = {}}
+
 local function scan()
-  local ok, result = pcall(adapter.scan, component)
-  if ok and type(result) == "table" then return result end
+  local chunk, err = loadfile("/mgmt/core/adapters/opensecurity.lua")
+  if not chunk then return {detected = 0, devices = {}, errors = {tostring(err)}} end
+  local ok, adapter = pcall(chunk)
+  if not ok then return {detected = 0, devices = {}, errors = {tostring(adapter)}} end
+  local scanOk, result = pcall(adapter.scan, component)
+  if scanOk and type(result) == "table" then return result end
   return {detected = 0, devices = {}, errors = {tostring(result)}}
 end
 
-local function drawList(data)
+local function drawList()
   ui.clear()
-  ui.header("SER VERTINE OS", "Security Management")
+  ui.header("SER VERTINE OS", "Security Control Center")
   ui.text(3, 5, "OpenSecurity-Geraete: " .. tostring(data.detected), 0x55C8FF)
+  ui.text(3, 6, "Geraet anklicken, um Details und API zu sehen.")
   if data.detected == 0 then
-    ui.text(3, 8, "Keine unterstuetzten Geraete erkannt.")
+    ui.text(3, 9, "Keine unterstuetzten OpenSecurity-Geraete erkannt.")
   else
-    for i = 1, math.min(data.detected, 10) do
+    for i = 1, math.min(data.detected, math.max(1, height - 12)) do
       local d = data.devices[i]
-      local marker = i == selected and "> " or "  "
-      ui.text(3, 7 + i, marker .. tostring(i) .. ". " .. tostring(d.label) ..
-        " [" .. tostring(d.componentType) .. "]",
-        i == selected and 0x55C8FF or 0xEAF2FF)
+      local y = 8 + (i - 1) * 2
+      ui.text(4, y, "┌──────────────────────────────────────────────┐", 0x35506D)
+      ui.text(4, y + 1, (i == selected and "> " or "  ") .. tostring(d.label) ..
+        "  [" .. tostring(d.componentType) .. "]", i == selected and 0x55C8FF or 0xEAF2FF)
     end
   end
-  ui.text(3, 20, "[ENTER] Geraetedetails")
-  ui.text(3, 21, "[R] Erneut suchen")
-  ui.text(3, 22, "[Q] Zurueck zu MGMT")
-  ui.footer("Hinweis: Erkennung aktiv; Steuerbefehle folgen nach API-Pruefung.")
+  ui.text(3, height - 3, "[Erneut suchen]", 0x55C8FF)
+  ui.text(24, height - 3, "[Zurueck zum Desktop]", 0x55C8FF)
+  ui.text(3, height - 2, "Geraet anklicken | ESC: Desktop", 0x9DB4D0)
 end
 
-local function details(device)
+local function drawDetails(device)
   ui.clear()
-  ui.header("SER VERTINE OS", "Geraetedetails")
-  ui.text(3, 5, "Typ: " .. tostring(device.componentType))
-  ui.text(3, 6, "Kategorie: " .. tostring(device.label))
-  ui.text(3, 8, "Adresse: " .. tostring(device.address))
-  ui.text(3, 10, "Verfuegbare API-Methoden:")
+  ui.header("SER VERTINE OS", "Geraete-Inspektor")
+  ui.text(3, 5, "Kategorie: " .. tostring(device.label), 0x55C8FF)
+  ui.text(3, 6, "Komponententyp: " .. tostring(device.componentType))
+  ui.text(3, 7, "Adresse: " .. tostring(device.address))
+  ui.text(3, 9, "Verfuegbare Methoden:")
   local methods = device.methods or {}
   if #methods == 0 then
-    ui.text(3, 12, device.methodsError or "Keine Methoden gemeldet.")
+    ui.text(5, 11, device.methodsError or "Keine Methoden gemeldet.")
   else
-    for i = 1, math.min(#methods, 9) do
-      ui.text(5, 11 + i, tostring(methods[i]))
+    for i = 1, math.min(#methods, math.max(1, height - 14)) do
+      ui.text(5, 10 + i, tostring(methods[i]))
     end
-    if #methods > 9 then ui.text(5, 21, "... und " .. tostring(#methods - 9) .. " weitere") end
   end
-  ui.text(3, 23, "Steuerung wird fuer diesen Geraetetyp separat freigegeben.")
-  ui.footer("Beliebige Taste: Zurueck")
-  event.pull("key_down")
+  ui.text(3, height - 3, "[Zurueck zur Geraeteliste]", 0x55C8FF)
+  ui.text(3, height - 2, "Steuerung wird je Geraetetyp nach API-Pruefung freigeschaltet.", 0x9DB4D0)
 end
 
 while true do
-  local data = scan()
-  selected = math.max(1, math.min(selected, math.max(1, data.detected)))
-  drawList(data)
-  local _, _, char, code = event.pull("key_down")
-  if char == 113 or char == 81 or code == 16 then break
-  elseif char == 114 or char == 82 then selected = 1
-  elseif code == 200 then selected = math.max(1, selected - 1)
-  elseif code == 208 then selected = math.min(math.max(1, data.detected), selected + 1)
-  elseif code == 28 and data.detected > 0 then details(data.devices[selected]) end
+  if page == "list" then drawList() else drawDetails(current) end
+  local name, address, x, y, button = event.pull()
+  if name == "touch" then
+    if page == "details" then
+      if y >= height - 4 then page = "list" end
+    else
+      if y >= height - 4 and x <= 20 then
+        data = scan()
+        selected = 1
+      elseif y >= height - 4 and x > 20 then
+        break
+      else
+        local index = math.floor((y - 8) / 2) + 1
+        if index >= 1 and index <= data.detected and y >= 8 then
+          selected = index
+          current = data.devices[index]
+          page = "details"
+        end
+      end
+    end
+  elseif name == "key_down" then
+    local char = select(3, name, address, x, y, button)
+    local code = select(4, name, address, x, y, button)
+    if code == 1 then
+      if page == "details" then page = "list" else break end
+    end
+  end
 end
 ui.clear()
