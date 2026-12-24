@@ -1,104 +1,98 @@
--- MGMT ManagementOS graphical desktop
--- Touch-screen app launcher. On OpenComputers, screen taps arrive as "touch" events.
-local component = require("component")
-local computer = require("computer")
-local event = require("event")
-local uiChunk, err = loadfile("/mgmt/core/ui.lua")
-if not uiChunk then error(err) end
-local ui = uiChunk()
-ui.init()
-local width, height = ui.size()
-
-local apps = {
-  {x=5,  id="security", icon="S", title="ServertineOS", sub="Security"},
-  {x=24, id="hardware", icon="H", title="Hardware", sub="Monitor"},
-  {x=43, id="compat", icon="C", title="Compatibility", sub="Center"}
+-- MGMT ManagementOS desktop - touch/mouse event launcher
+local component=require("component")
+local computer=require("computer")
+local event=require("event")
+local source=debug.getinfo(1,"S").source
+local here=source:sub(1,1)=="@" and source:sub(2):match("^(.*)/[^/]+$") or "/mgmt"
+here=here or "/mgmt"
+local function path(p) return here.."/"..p end
+local chunk,err=loadfile(path("core/ui.lua"))
+if not chunk then error("MGMT UI fehlt: "..tostring(err)) end
+local ui=chunk()
+local ok,why=ui.init()
+local w,h=ui.size()
+local apps={
+ {id="security",name="ServertineOS",short="SECURITY",glyph="S",color=0x087E8B},
+ {id="hardware",name="Hardware",short="MONITOR",glyph="H",color=0x3157A4},
+ {id="compat",name="Compatibility",short="CENTER",glyph="C",color=0x7046A8}
 }
-
-local function drawTile(a)
-  ui.text(a.x, 8, "+--------------+", 0x35506D)
-  ui.appIcon(a.x + 4, 9, a.icon)
-  ui.text(a.x + 1, 13, a.title, 0xEAF2FF)
-  ui.text(a.x + 1, 14, a.sub, 0x9DB4D0)
-  ui.text(a.x, 15, "+--------------+", 0x35506D)
+local function drawIcon(x,y,a)
+ ui.text(x,y,"+--------------+",0x35506D)
+ ui.appIcon(x+4,y+1,a.glyph)
+ ui.text(x+1,y+5,a.name,0xFFFFFF)
+ ui.text(x+1,y+6,a.short,0x9DB4D0)
+ ui.text(x,y+7,"+--------------+",0x35506D)
 end
-
-local function drawDesktop()
-  ui.clear()
-  ui.header("MGMT MANAGEMENTOS", "Desktop 0.6-dev | App Center")
-  ui.text(3, 5, "Willkommen bei MGMT", 0x55C8FF)
-  ui.text(3, 6, "App-Symbole antippen, um Programme zu starten.")
-  for _, a in ipairs(apps) do drawTile(a) end
-  ui.text(3, height - 3, "System: MGMT | RAM: " ..
-    tostring(math.floor(computer.totalMemory() / 1024)) .. " KB", 0x9DB4D0)
-  ui.text(3, height - 2, "Touch: App oeffnen | Q: Desktop beenden", 0x9DB4D0)
-  ui.refresh()
+local function draw()
+ ui.clear()
+ ui.header("MGMT MANAGEMENTOS","Desktop | App Launcher")
+ ui.text(3,5,"Willkommen bei MGMT",0x55C8FF)
+ ui.text(3,6,"App-Symbol antippen zum Oeffnen",0x9DB4D0)
+ local start=math.max(2,math.floor((w-52)/2)+1)
+ for i,a in ipairs(apps) do drawIcon(start+(i-1)*18,8,a) end
+ ui.text(3,h-3,"RAM: "..math.floor(computer.totalMemory()/1024).." KB",0x9DB4D0)
+ ui.text(3,h-2,"Touchscreen: antippen | Q: Beenden",0x9DB4D0)
+ if not ok then ui.text(3,h-4,"Grafik: "..tostring(why),0xFFAA55) end
 end
-
 local function waitBack()
-  while true do
-    local name, _, a, b = event.pull()
-    if name == "touch" and b >= height - 3 then return end
-    if name == "key_down" and (a == 113 or a == 81) then return end
-  end
+ while true do
+  local name,addr,a,b=event.pull()
+  if name=="touch" and b>=h-3 then return end
+  if name=="key_down" and (a==113 or a==81 or b==16) then return end
+ end
 end
-
-local function runApp(path, title)
-  local app, loadError = loadfile(path)
-  if not app then ui.message(title, "App konnte nicht geladen werden: " .. tostring(loadError)); waitBack(); return end
-  local ok, runError = pcall(app)
-  if not ok then ui.message(title .. " - FEHLER", tostring(runError)); waitBack() end
+local function run(pathname,title)
+ local f,e=loadfile(path(pathname))
+ if not f then ui.message(title,"Datei fehlt: "..tostring(e)); waitBack(); return end
+ local success,problem=pcall(f)
+ if not success then ui.message(title,"Fehler: "..tostring(problem)); waitBack() end
 end
-
-local function showList(title, subtitle, lines)
-  while true do
-    ui.clear(); ui.header(title, subtitle)
-    for i = 1, math.min(#lines, height - 8) do ui.text(3, 4 + i, lines[i]) end
-    ui.text(3, height - 2, "[ Zurueck ] - antippen", 0x55C8FF)
-    local name, _, a, b = event.pull()
-    if name == "touch" and b >= height - 3 then return end
-    if name == "key_down" and (a == 113 or a == 81) then return end
-  end
+local function listPage(title,subtitle,lines)
+ while true do
+  ui.clear(); ui.header(title,subtitle)
+  if #lines==0 then ui.text(3,6,"Keine Daten verfuegbar.") end
+  for i=1,math.min(#lines,h-8) do ui.text(3,4+i,lines[i]) end
+  ui.text(3,h-2,"[ ZURUECK ] - antippen",0x55C8FF)
+  local name,addr,a,b=event.pull()
+  if name=="touch" and b>=h-3 then return end
+  if name=="key_down" and (a==113 or a==81 or b==16) then return end
+ end
 end
-
-local function showHardware()
-  local lines = {}
-  for address, kind in component.list() do
-    lines[#lines + 1] = tostring(kind) .. "  " .. tostring(address):sub(1, 8)
-  end
-  showList("MGMT", "Hardware Monitor", lines)
+local function hardware()
+ local lines={}
+ for address,kind in component.list() do lines[#lines+1]=tostring(kind).."  "..tostring(address):sub(1,8) end
+ table.sort(lines)
+ listPage("MGMT","Hardware Monitor",lines)
 end
-
-local function showCompatibility()
-  local lines = {}
-  local chunk = loadfile("/mgmt/core/compat.lua")
-  if chunk then
-    local ok, compat = pcall(chunk)
-    if ok and compat and compat.scan then
-      local scanOk, data = pcall(compat.scan, component)
-      if scanOk and data and data.integrations then
-        for _, item in ipairs(data.integrations) do
-          lines[#lines + 1] = tostring(item.name) .. ": " .. tostring(item.status)
-        end
-      end
-    end
-  end
-  showList("MGMT", "Compatibility Center", lines)
+local function compatibility()
+ local lines={}
+ local f=loadfile(path("core/compat.lua"))
+ if f then
+  local good,mod=pcall(f)
+  if good and mod and mod.scan then
+   local scanned,data=pcall(mod.scan,component)
+   if scanned and data and data.integrations then
+    for _,v in ipairs(data.integrations) do lines[#lines+1]=tostring(v.name)..": "..tostring(v.status) end
+   else lines[1]="Scanfehler: "..tostring(data) end
+  else lines[1]="Kompatibilitaetsmodul konnte nicht geladen werden." end
+ else lines[1]="Datei fehlt: core/compat.lua" end
+ listPage("MGMT","Compatibility Center",lines)
 end
-
 while true do
-  drawDesktop()
-  local name, _, x, y = event.pull()
-  if name == "touch" then
-    for _, a in ipairs(apps) do
-      if x >= a.x and x <= a.x + 15 and y >= 8 and y <= 15 then
-        if a.id == "security" then runApp("/mgmt/servertineos.lua", "ServertineOS")
-        elseif a.id == "hardware" then showHardware()
-        elseif a.id == "compat" then showCompatibility() end
-        break
-      end
-    end
-  elseif name == "key_down" then
-    if x == 113 or x == 81 then break end
+ draw()
+ local name,addr,x,y,button=event.pull()
+ if name=="touch" or name=="drop" then
+  local start=math.max(2,math.floor((w-52)/2)+1)
+  for i,a in ipairs(apps) do
+   local left=start+(i-1)*18
+   if x>=left and x<=left+15 and y>=8 and y<=15 then
+    if a.id=="security" then run("servertineos.lua","ServertineOS")
+    elseif a.id=="hardware" then hardware()
+    elseif a.id=="compat" then compatibility() end
+   end
   end
+ elseif name=="key_down" then
+  if x==113 or x==81 then break end
+ end
 end
+ui.clear()
